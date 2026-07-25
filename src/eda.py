@@ -63,6 +63,38 @@ def check_infinite_values(df: pd.DataFrame) -> pd.Series:
 
     return inf_counts
 
+def check_negative_values(df: pd.DataFrame) -> pd.Series:
+    """
+    Identifies numeric columns containing negative values.
+
+    Why this matters:
+        Many CICIDS2017 columns are logically impossible to be negative
+        (e.g., Flow Duration, packet counts, byte counts). Negative
+        values here are a known artifact of clock/timing issues during
+        the original packet capture, not real traffic behavior. Left
+        unchecked, they'd silently feed misleading signal into scaling
+        and model training later.
+
+    Args:
+        df: The DataFrame to check. Only numeric columns are considered.
+
+    Returns:
+        A Series indexed by column name, containing the count of
+        negative values in each column that has at least one.
+    """
+    numeric_df = df.select_dtypes(include=[np.number])
+
+    negative_counts = (numeric_df < 0).sum()
+    negative_counts = negative_counts[negative_counts > 0]
+
+    if negative_counts.empty:
+        logger.info("No negative values found in any numeric column.")
+    else:
+        logger.warning(f"Negative values found in {len(negative_counts)} column(s):")
+        for column_name, count in negative_counts.items():
+            logger.warning(f"  {column_name}: {count} negative values")
+
+    return negative_counts
 
 def plot_label_distribution(df: pd.DataFrame, save_path: Path) -> None:
     """
@@ -199,7 +231,6 @@ def plot_correlation_heatmap(
 
     return high_corr_pairs
 
-
 if __name__ == "__main__":
     FIGURES_DIR.mkdir(parents=True, exist_ok=True)
 
@@ -209,6 +240,9 @@ if __name__ == "__main__":
 
     logger.info("=== Checking for infinite values ===")
     check_infinite_values(df)
+
+    logger.info("=== Checking for negative values ===")
+    check_negative_values(df)
 
     logger.info("=== Plotting label distribution ===")
     plot_label_distribution(df, FIGURES_DIR / "label_distribution.png")
@@ -225,35 +259,3 @@ if __name__ == "__main__":
 
 
 
-def check_negative_values(df: pd.DataFrame) -> pd.Series:
-    """
-    Identifies columns containing infinite (np.inf or -np.inf) values.
-
-    Why this is separate from checking NaNs:
-        df.isnull() does NOT detect np.inf. Pandas treats infinity as a
-        valid float value, not a missing one. If we only checked for NaN
-        (as we did in Milestone 3), infinite values would silently pass
-        through untouched into preprocessing and training, where they
-        can cause NaN losses or numerical instability in the model.
-
-    Args:
-        df: The DataFrame to check. Only numeric columns are considered.
-
-    Returns:
-        A Series indexed by column name, containing the count of
-        infinite values in each column that has at least one.
-    """
-    numeric_df = df.select_dtypes(include=[np.number])
-
-    # np.isinf() returns a boolean DataFrame the same shape as numeric_df.
-    inf_counts = np.isinf(numeric_df<0).sum()
-    inf_counts = inf_counts[inf_counts > 0]
-
-    if inf_counts.empty:
-        logger.info("No negative values found in any numeric column.")
-    else:
-        logger.warning(f"Negative values found in {len(inf_counts)} column(s):")
-        for column_name, count in inf_counts.items():
-            logger.warning(f"  {column_name}: {count} negative values")
-
-    return inf_counts
