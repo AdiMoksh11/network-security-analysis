@@ -72,13 +72,58 @@ def load_raw_dataset(filename: str) -> pd.DataFrame:
     # numeric columns that occasionally contain 'Infinity' as a string).
     # Without this, Pandas may guess inconsistent dtypes per chunk and
     # emit a DtypeWarning.
-    df = pd.read_csv(file_path, low_memory=False)
+    df = pd.read_csv(file_path, low_memory=False, encoding="latin1")
 
     df = clean_column_names(df)
 
     logger.info(f"Dataset loaded successfully. Shape: {df.shape}")
 
     return df
+
+def load_all_datasets() -> pd.DataFrame:
+    """
+    Loads and combines ALL CICIDS2017 CSV files found in data/raw/.
+
+    Why glob instead of a hardcoded filename list:
+        This automatically picks up whatever CSVs are present in
+        data/raw/, without needing to hardcode all 8 exact filenames
+        (which are long and easy to mistype). It also means this
+        function keeps working even if the person running it has a
+        differently-named mirror of the dataset.
+
+    Returns:
+        A single combined DataFrame containing every row from every
+        CSV file in data/raw/, with a consistent, cleaned column schema.
+
+    Raises:
+        FileNotFoundError: If no CSV files are found in data/raw/.
+    """
+    csv_files = sorted(RAW_DATA_DIR.glob("*.csv"))
+
+    if not csv_files:
+        logger.error(f"No CSV files found in {RAW_DATA_DIR}")
+        raise FileNotFoundError(
+            f"No CSV files found in {RAW_DATA_DIR}. "
+            f"Make sure the CICIDS2017 dataset files are placed there."
+        )
+
+    logger.info(f"Found {len(csv_files)} CSV file(s) to combine:")
+    for file_path in csv_files:
+        logger.info(f"  {file_path.name}")
+
+    dataframes: list[pd.DataFrame] = []
+    for file_path in csv_files:
+        logger.info(f"Loading: {file_path.name}")
+        # low_memory=False for the same reason as load_raw_dataset:
+        # avoids DtypeWarning from mixed-type columns.
+        df = pd.read_csv(file_path, low_memory=False, encoding="latin1")
+        df = clean_column_names(df)
+        dataframes.append(df)
+
+    combined_df = pd.concat(dataframes, ignore_index=True)
+    logger.info(f"Combined dataset shape: {combined_df.shape}")
+
+    return combined_df
 
 
 def summarize_dataset(df: pd.DataFrame) -> None:
@@ -120,6 +165,8 @@ def summarize_dataset(df: pd.DataFrame) -> None:
             logger.info(f"  {label}: {count} ({percentage:.2f}%)")
     else:
         logger.warning("No 'Label' column found in dataset.")
+
+
 
 
 if __name__ == "__main__":

@@ -22,9 +22,15 @@ import numpy as np
 import pandas as pd
 from sklearn.preprocessing import LabelEncoder, StandardScaler
 
+from sklearn.model_selection import train_test_split
+
+from src.config import RANDOM_SEED, TEST_SIZE
+from src.dataset import load_all_datasets
+
 from src.config import BASE_DIR, PROCESSED_DATA_DIR, RANDOM_SEED
 from src.dataset import load_raw_dataset
 from src.logger import get_logger
+
 
 logger = get_logger(__name__)
 
@@ -375,21 +381,113 @@ def preprocess_dataset(df: pd.DataFrame) -> tuple[pd.DataFrame, LabelEncoder, St
 
     return df, encoder, scaler
 
+def split_and_preprocess(
+    df: pd.DataFrame,
+) -> tuple[pd.DataFrame, pd.DataFrame, LabelEncoder, StandardScaler]:
+    """
+    The corrected, leakage-free preprocessing pipeline: cleans the data,
+    splits into train/test FIRST, then fits the encoder/scaler on
+    training data only.
+
+    Why this differs from Milestone 5's preprocess_dataset():
+        preprocess_dataset() fit the scaler on the entire file before
+        any split existed - fine as a single-file proof of concept, but
+        technically allows test-set statistics to leak into training.
+        This function fixes that: cleaning happens on the full data
+        (safe, since dropping zero-variance/infinite/anomalous rows
+        doesn't "learn" anything from the data), but the LABEL ENCODING
+        and SCALING steps are fit strictly on the training split only.
+
+    Args:
+        df: The raw, combined DataFrame (from load_all_datasets()).
+
+    Returns:
+        A tuple of (train_df, test_df, fitted LabelEncoder,
+        fitted StandardScaler) - both DataFrames are fully encoded
+        and scaled, ready for model training/evaluation.
+    """
+    logger.info(f"Starting full pipeline. Initial shape: {df.shape}")
+
+    # These cleaning steps don't "learn" any statistics from the data,
+    # so it's safe to apply them before splitting.
+    df = drop_zero_variance_columns(df)
+    df = handle_infinite_values(df)
+    df = drop_anomalous_negative_rows(df)
+    df = drop_correlated_features(df)
+
+    logger.info(f"Shape after cleaning, before split: {df.shape}")
+
+    # Stratified split: ensures rare classes (e.g., Heartbleed) appear
+    # in the same proportion in both train and test sets.
+    train_df, test_df = train_test_split(
+        df,
+        test_size=TEST_SIZE,
+        random_state=RANDOM_SEED,
+        stratify=df["Label"],
+    )
+
+    logger.info(f"Train shape: {train_df.shape} | Test shape: {test_df.shape}")
+
+    # Fit the label encoder on TRAINING labels only, then apply the
+    # same fitted mapping to test labels.
+    encoder = LabelEncoder()
+    train_df = train_df.copy()
+    test_df = test_df.copy()
+    train_df["Label"] = encoder.fit_transform(train_df["Label"])
+    test_df["Label"] = encoder.transform(test_df["Label"])
+
+    logger.info(f"Encoded {len(encoder.classes_)} label classes:")
+    for index, class_name in enumerate(encoder.classes_):
+        logger.info(f"  {index} -> {class_name}")
+
+    # Fit the scaler on TRAINING features only, then apply the same
+    # fitted transformation to test features. This is the core
+    # leakage-prevention step.
+    feature_columns = [col for col in df.columns if col != "Label"]
+    scaler = StandardScaler()
+    train_df[feature_columns] = scaler.fit_transform(train_df[feature_columns])
+    test_df[feature_columns] = scaler.transform(test_df[feature_columns])
+
+    logger.info(f"Scaled {len(feature_columns)} feature column(s) using StandardScaler.")
+
+    return train_df, test_df, encoder, scaler
+
 
 if __name__ == "__main__":
-    DATASET_FILENAME = "Wednesday-workingHours.pcap_ISCX.csv"
+    raw_df = load_all_datasets()
 
-    raw_df = load_raw_dataset(DATASET_FILENAME)
-    processed_df, label_encoder, feature_scaler = preprocess_dataset(raw_df)
+    train_df, test_df, label_encoder, feature_scaler = split_and_preprocess(raw_df)
 
-    save_processed_data(processed_df, "wednesday_processed.csv")
+    save_processed_data(train_df, "train.csv")
+    save_processed_data(test_df, "test.csv")
     save_preprocessing_objects(label_encoder, feature_scaler)
 
-    print("\n--- Processed data preview ---")
-    print(processed_df.head())
-    print(f"\nFinal shape: {processed_df.shape}")
+    print("\n--- Train set label distribution ---")
+    print(train_df["Label"].value_counts().sort_index())
 
-    # Verify the save/load round-trip works correctly.
+    print("\n--- Test set label distribution ---")
+    print(test_df["Label"].value_counts().sort_index())
+
+    print(f"\nTrain shape: {train_df.shape}")
+    print(f"Test shape: {test_df.shape}")
+
+    # Verify save/load round-trip still works.
     print("\n--- Verifying saved objects load back correctly ---")
     loaded_encoder, loaded_scaler = load_preprocessing_objects()
     print(f"Loaded encoder classes: {list(loaded_encoder.classes_)}")
+
+    # Mini challenge: verify stratification worked correctly by comparing
+    # the rarest class's percentage in train vs test.
+    print("\n--- Stratification check (rarest class) ---")
+    train_label_percentages = train_df["Label"].value_counts(normalize=True).sort_index()
+    test_label_percentages = test_df["Label"].value_counts(normalize=True).sort_index()
+
+    rarest_class_index = train_df["Label"].value_counts().idxmin()
+    rarest_class_name = loaded_encoder.inverse_transform([rarest_class_index])[0]
+
+    train_pct = train_label_percentages[rarest_class_index] * 100
+    test_pct = test_label_percentages[rarest_class_index] * 100
+
+    print(f"Rarest class: {rarest_class_name} (encoded as {rarest_class_index})")
+    print(f"  In train set: {train_pct:.4f}%")
+    print(f"  In test set:  {test_pct:.4f}%")
