@@ -43,6 +43,46 @@ def clean_column_names(df: pd.DataFrame) -> pd.DataFrame:
     return df
 
 
+def clean_label_names(df: pd.DataFrame) -> pd.DataFrame:
+    """
+    Normalizes malformed 'Web Attack' label strings.
+
+    Why this is needed:
+        The original CICIDS2017 CSV export corrupted the en-dash
+        character inside three label names (e.g., "Web Attack – Brute
+        Force" became "Web Attack <replacement-char> Brute Force").
+        This is a defect baked into the source file itself - no
+        encoding setting can recover the original character, since the
+        correct bytes are simply no longer present in the data.
+
+        Left unfixed, this creates a garbled, inconsistent class name
+        that would look unprofessional in results/reports and could
+        even fragment into multiple "different" classes if mirrors
+        corrupt the character in different ways.
+
+    Args:
+        df: The DataFrame containing a 'Label' column.
+
+    Returns:
+        The DataFrame with clean, consistent Web Attack label names.
+    """
+    df = df.copy()
+
+    # Match "Web Attack", any junk character(s), then the attack subtype.
+    # This works regardless of exactly which garbled character(s) the
+    # source file contains.
+    replacements = {
+        r"Web Attack.*Brute Force": "Web Attack - Brute Force",
+        r"Web Attack.*Sql Injection": "Web Attack - Sql Injection",
+        r"Web Attack.*XSS": "Web Attack - XSS",
+    }
+
+    for pattern, clean_name in replacements.items():
+        df["Label"] = df["Label"].str.replace(pattern, clean_name, regex=True)
+
+    return df
+
+
 def load_raw_dataset(filename: str) -> pd.DataFrame:
     """
     Loads a single raw CICIDS2017 CSV file from data/raw/ into a DataFrame.
@@ -72,9 +112,10 @@ def load_raw_dataset(filename: str) -> pd.DataFrame:
     # numeric columns that occasionally contain 'Infinity' as a string).
     # Without this, Pandas may guess inconsistent dtypes per chunk and
     # emit a DtypeWarning.
-    df = pd.read_csv(file_path, low_memory=False, encoding="latin1")
+    df = pd.read_csv(file_path, low_memory=False)
 
     df = clean_column_names(df)
+    df = clean_label_names(df)
 
     logger.info(f"Dataset loaded successfully. Shape: {df.shape}")
 
@@ -116,8 +157,9 @@ def load_all_datasets() -> pd.DataFrame:
         logger.info(f"Loading: {file_path.name}")
         # low_memory=False for the same reason as load_raw_dataset:
         # avoids DtypeWarning from mixed-type columns.
-        df = pd.read_csv(file_path, low_memory=False, encoding="latin1")
+        df = pd.read_csv(file_path, low_memory=False)
         df = clean_column_names(df)
+        df = clean_label_names(df)
         dataframes.append(df)
 
     combined_df = pd.concat(dataframes, ignore_index=True)
