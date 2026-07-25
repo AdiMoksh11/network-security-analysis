@@ -27,3 +27,7 @@ models/*
 
 # Logs
 logs/*.log
+
+# Encoder/scaler objects (regenerated from data, not hand-authored)
+models/encoders/*
+!models/encoders/.gitkeep
