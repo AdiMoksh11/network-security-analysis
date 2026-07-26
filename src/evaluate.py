@@ -24,7 +24,7 @@ from src.logger import get_logger
 logger = get_logger(__name__)
 
 
-def load_trained_model(input_size: int, num_classes: int, device: torch.device) -> BaselineMLP:
+def load_trained_model(input_size: int, num_classes: int, device: torch.device, checkpoint_filename: str = "baseline_mlp.pt") -> BaselineMLP:
     """
     Recreates the BaselineMLP architecture and loads saved weights into it.
 
@@ -42,7 +42,8 @@ def load_trained_model(input_size: int, num_classes: int, device: torch.device) 
     Returns:
         The model with trained weights loaded, in evaluation mode.
     """
-    checkpoint_path = CHECKPOINTS_DIR / "baseline_mlp.pt"
+    checkpoint_path = CHECKPOINTS_DIR / checkpoint_filename
+    # checkpoint_path = CHECKPOINTS_DIR / "baseline_mlp.pt"
 
     if not checkpoint_path.exists():
         logger.error(f"Checkpoint not found: {checkpoint_path}")
@@ -58,7 +59,7 @@ def load_trained_model(input_size: int, num_classes: int, device: torch.device) 
     return model
 
 
-def run_evaluation() -> None:
+def run_evaluation(checkpoint_filename: str = "baseline_mlp.pt") -> None:
     """
     Runs the full evaluation: loads the model and test set, generates
     predictions for all test samples, and prints a per-class
@@ -74,6 +75,7 @@ def run_evaluation() -> None:
         input_size=test_dataset.num_features,
         num_classes=test_dataset.num_classes,
         device=device,
+        checkpoint_filename=checkpoint_filename,
     )
 
     # Load the label encoder to get human-readable class names for the
@@ -112,4 +114,6 @@ def run_evaluation() -> None:
 
 
 if __name__ == "__main__":
-    run_evaluation()
+    import sys
+    checkpoint = sys.argv[1] if len(sys.argv) > 1 else "baseline_mlp.pt"
+    run_evaluation(checkpoint_filename=checkpoint)
